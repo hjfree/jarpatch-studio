@@ -17,6 +17,7 @@ import org.springframework.transaction.support.TransactionTemplate;
 
 import java.io.File;
 import java.io.IOException;
+import java.io.InputStream;
 import java.nio.file.Files;
 import java.nio.file.LinkOption;
 import java.nio.file.Path;
@@ -41,10 +42,14 @@ public class PatchDirectoryService {
     private static final String MESSAGE_START = "开始应用补丁目录";
     private static final String MESSAGE_STAGE = "验证并暂存补丁文件";
     private static final String MESSAGE_COMPILE = "按目标类版本编译补丁源码";
+    private static final String MESSAGE_COMPILE_LOMBOK = "检测到 Lombok，使用内置注解处理器编译补丁源码";
     private static final String MESSAGE_COMMIT = "校验成功，准备统一写回 class";
     private static final String MESSAGE_SUCCESS = "补丁已应用，点击「导出」生成新包";
     private static final String MESSAGE_FAILED = "应用补丁失败";
     private static final String STAGING_PREFIX = ".patch-directory-";
+    private static final String LOMBOK_RESOURCE = "/patch-compiler/lombok.jar";
+    private static final String LOMBOK_CONFIG_FILE = "lombok.config";
+    private static final String LOMBOK_STAGING_CONFIG = "config.stopBubbling = true\n";
     private static final int PROGRESS_STAGE = 15;
     private static final int PROGRESS_COMPILE = 35;
     private static final int PROGRESS_COMMIT = 75;
@@ -129,7 +134,7 @@ public class PatchDirectoryService {
             }
             staging = Files.createTempDirectory(workspaceService.compiledDir(project), STAGING_PREFIX);
             Map<String, TargetFiles> targets = stageFiles(staging, plan, task);
-            compileSources(project, task, targets);
+            compileSources(project, task, staging, targets);
             Map<String, Path> outputs = new LinkedHashMap<>();
             targets.forEach((name, target) -> outputs.put(name, target.output()));
             List<String> paths = collectPaths(project, outputs);
@@ -207,8 +212,11 @@ public class PatchDirectoryService {
         return groups;
     }
 
-    /** 直接 class 优先进入 classpath，以便同批的 Java 源码引用它们。 */
-    private void compileSources(ProjectRecord project, TaskRecord task, Map<String, TargetFiles> groups)
+    /**
+     * 在独立暂存区按目标版本编译。使用 Lombok 的分组显式加载应用内置的处理器。
+     * 同批导入的 class 优先进入 classpath，编译产物通过校验后才移到待提交目录。
+     */
+    private void compileSources(ProjectRecord project, TaskRecord task, Path staging, Map<String, TargetFiles> groups)
             throws IOException, InterruptedException {
         if (groups.values().stream().allMatch(group -> group.sourceTargets().isEmpty())) {
             return;
@@ -217,6 +225,7 @@ public class PatchDirectoryService {
         JdkCompilerInfo javac = jdkService.findCompiler();
         Path extracted = workspaceService.extractedDir(project);
         String originalClasspath = ArchiveService.classpath(extracted, committer.classRoot(project));
+        Path lombokJar = null;
         for (Map.Entry<String, TargetFiles> entry : groups.entrySet()) {
             taskService.ensureNotCancelled(task.getId());
             TargetFiles group = entry.getValue();
@@ -235,6 +244,11 @@ public class PatchDirectoryService {
             try (var stream = Files.walk(group.sources())) {
                 stream.filter(Files::isRegularFile).sorted().forEach(sources::add);
             }
+            boolean usesLombok = usesLombok(sources, task);
+            if (usesLombok && lombokJar == null) {
+                taskService.running(task, PROGRESS_COMPILE, MESSAGE_COMPILE_LOMBOK);
+                lombokJar = stageLombok(staging);
+            }
             List<String> classpath = new ArrayList<>();
             classpath.add(group.output().toString());
             groups.values().stream().filter(other -> other != group)
@@ -245,12 +259,36 @@ public class PatchDirectoryService {
             classpath.add(originalClasspath);
             Path output = Files.createDirectory(group.compilerOutput());
             List<String> command = compiler.prepareCommand(javac.getJavacPath(), output, release,
-                    String.join(File.pathSeparator, classpath), sources);
+                    String.join(File.pathSeparator, classpath), sources, usesLombok ? lombokJar : null);
             String compilerMessage = compiler.run(command, group.sources(), () -> taskService.isCancelled(task.getId()));
             if (!compilerMessage.isBlank()) {
                 taskService.running(task, PROGRESS_COMPILE, compilerMessage);
             }
             mergeSourceOutput(group);
+        }
+    }
+
+    /** 检查已验证并暂存的源码，避免读取用户在预览后另外修改的文件。 */
+    private boolean usesLombok(List<Path> sources, TaskRecord task) throws IOException {
+        for (Path source : sources) {
+            taskService.ensureNotCancelled(task.getId());
+            if (PatchDirectoryPlanner.usesLombok(Files.readString(source))) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    /** 提取应用内的处理器供本次 javac 使用，并阻止 Lombok 继承暂存区上层目录的配置。 */
+    private Path stageLombok(Path staging) throws IOException {
+        try (InputStream resource = PatchDirectoryService.class.getResourceAsStream(LOMBOK_RESOURCE)) {
+            if (resource == null) {
+                throw new IOException("当前安装包缺少内置 Lombok，请重新构建或安装 JarPatch Studio");
+            }
+            Path jar = staging.resolve("lombok.jar");
+            Files.copy(resource, jar);
+            Files.writeString(staging.resolve(LOMBOK_CONFIG_FILE), LOMBOK_STAGING_CONFIG);
+            return jar;
         }
     }
 

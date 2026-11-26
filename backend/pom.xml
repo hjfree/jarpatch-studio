@@ -16,6 +16,7 @@
 
     <properties>
         <backend.build.directory>${project.basedir}/target</backend.build.directory>
+        <patch.lombok.version>1.18.46</patch.lombok.version>
     </properties>
 
     <dependencies>
@@ -53,6 +54,31 @@
             </resource>
         </resources>
         <plugins>
+            <plugin>
+                <groupId>org.apache.maven.plugins</groupId>
+                <artifactId>maven-dependency-plugin</artifactId>
+                <executions>
+                    <execution>
+                        <id>bundle-patch-lombok</id>
+                        <phase>generate-resources</phase>
+                        <goals>
+                            <goal>copy</goal>
+                        </goals>
+                        <configuration>
+                            <artifactItems>
+                                <artifactItem>
+                                    <groupId>org.projectlombok</groupId>
+                                    <artifactId>lombok</artifactId>
+                                    <version>${patch.lombok.version}</version>
+                                    <outputDirectory>${project.build.outputDirectory}/patch-compiler</outputDirectory>
+                                    <destFileName>lombok.jar</destFileName>
+                                    <overWrite>true</overWrite>
+                                </artifactItem>
+                            </artifactItems>
+                        </configuration>
+                    </execution>
+                </executions>
+            </plugin>
             <plugin>
                 <groupId>org.apache.maven.plugins</groupId>
                 <artifactId>maven-resources-plugin</artifactId>

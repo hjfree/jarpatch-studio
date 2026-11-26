@@ -685,6 +685,7 @@
             <li>核对每个文件对应的包内位置。UTF-8 的 <code>.java</code> 会使用原类版本编译，<code>.class</code> 需要与原类字节码版本一致。</li>
             <li>确认「应用补丁」，再点击「导出」生成新包。要查看补丁的反编译源码，可打开已导出的新包。</li>
           </ol>
+          <p class="help-note">Lombok 源码可直接导入，程序会使用内置 Lombok 的默认配置。依赖自定义 <code>lombok.config</code> 或其他注解处理器时，可用原项目编译后导入 <code>.class</code>。</p>
           <p class="help-note">存在找不到目标、类名冲突、同一类已有编辑或目标是带签名的嵌套 JAR 时，先处理预览中列出的阻塞项。</p>
         </section>
         <section data-help-section="help-diff-export" data-help-keywords="差异 diff 导出 签名策略 校验 原子发布 导出路径">

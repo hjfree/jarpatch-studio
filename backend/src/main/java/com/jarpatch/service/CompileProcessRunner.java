@@ -4,6 +4,7 @@ import com.jarpatch.common.JarPatchConstants;
 import org.springframework.stereotype.Service;
 
 import java.io.BufferedReader;
+import java.io.File;
 import java.io.IOException;
 import java.io.InputStreamReader;
 import java.nio.charset.StandardCharsets;
@@ -29,6 +30,7 @@ public class CompileProcessRunner {
     private static final long PROCESS_POLL_INTERVAL_MILLIS = 200L;
     private static final String OUTPUT_READER_THREAD_NAME = "jarpatch-javac-output";
     private static final String JAVAC_ARGUMENT_FILE_NAME = "javac-arguments.txt";
+    private static final String LOMBOK_PROCESSOR = "lombok.launch.AnnotationProcessorHider$AnnotationProcessor";
     // JDK 17 使用 sun.* 属性，较新版本使用标准流编码属性。Windows 默认代码页可能与文件编码不同。
     private static final List<String> JAVAC_UTF8_ARGUMENTS = List.of(
             "-J-Dfile.encoding=UTF-8",
@@ -51,8 +53,32 @@ public class CompileProcessRunner {
      */
     public List<String> prepareCommand(Path javac, Path output, int release, String classpath, List<Path> sources)
             throws IOException {
-        // 不运行原包依赖中发现的注解处理器。
-        List<String> arguments = new ArrayList<>(List.of("-proc:none", "--release", String.valueOf(release),
+        return prepareCommand(javac, output, release, classpath, sources, null);
+    }
+
+    /**
+     * 为目录补丁生成编译命令。提供内置 Lombok 时，仅从该 JAR 加载指定处理器。
+     *
+     * @param javac 已选定的 JDK 编译器
+     * @param output 编译产物和临时参数文件目录
+     * @param release 原 class 对应的 Java 版本
+     * @param classpath 原包和补丁类的编译路径
+     * @param sources 明确参与编译的源码文件
+     * @param lombokJar 本次任务从应用资源提取的 JAR，为空时禁用注解处理
+     * @return 可交给子进程执行的命令
+     * @throws IOException 参数文件写入失败
+     */
+    List<String> prepareCommand(Path javac, Path output, int release, String classpath, List<Path> sources,
+                                Path lombokJar) throws IOException {
+        List<String> arguments = new ArrayList<>();
+        if (lombokJar == null) {
+            arguments.add("-proc:none");
+        } else {
+            arguments.addAll(List.of("-processorpath", quoteArgument(lombokJar.toString()),
+                    "-processor", LOMBOK_PROCESSOR));
+            classpath = lombokJar + File.pathSeparator + classpath;
+        }
+        arguments.addAll(List.of("--release", String.valueOf(release),
                 "-encoding", JarPatchConstants.UTF_8, "-classpath", quoteArgument(classpath),
                 "-d", quoteArgument(output.toString())));
         sources.forEach(source -> arguments.add(quoteArgument(source.toString())));

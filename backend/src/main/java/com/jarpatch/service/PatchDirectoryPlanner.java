@@ -58,6 +58,10 @@ class PatchDirectoryPlanner {
     private static final Pattern JAVA_PACKAGE = Pattern.compile(SKIP_JAVA_TRIVIA + "package\\b" + SKIP_JAVA_TRIVIA
             + "(" + IDENTIFIER + "(?:" + SKIP_JAVA_TRIVIA + "\\." + SKIP_JAVA_TRIVIA + IDENTIFIER + ")*)"
             + SKIP_JAVA_TRIVIA + ";");
+    private static final Pattern JAVA_LOMBOK_REFERENCE = Pattern.compile(JAVA_TRIVIA
+            + "|\"\"\"(?:\\\\[\\s\\S]|(?!\"\"\")[^\\\\])*+\"\"\""
+            + "|\"(?:\\\\.|[^\"\\\\\\r\\n])*+\"|'(?:\\\\.|[^'\\\\\\r\\n])*+'"
+            + "|(?<lombok>(?<!\\p{javaJavaIdentifierPart})lombok" + SKIP_JAVA_TRIVIA + "\\.)");
     private static final String MESSAGE_INVALID_CLASS = "class 文件损坏、类名无效或字节码版本超出解析范围";
     private static final String MESSAGE_PREVIEW_CLASS = "暂不支持启用了 Java 预览特性的 class";
     private static final String MESSAGE_MULTI_RELEASE = "该类存在多版本条目，无法确定应替换的版本";
@@ -203,6 +207,17 @@ class PatchDirectoryPlanner {
     static String sourceText(byte[] bytes) throws IOException {
         String text = StandardCharsets.UTF_8.newDecoder().decode(ByteBuffer.wrap(bytes)).toString();
         return text.startsWith("\ufeff") ? text.substring(1) : text;
+    }
+
+    /** 检查补丁源码中的 Lombok 导入或全限定名，跳过注释及字面量。 */
+    static boolean usesLombok(String source) {
+        var matcher = JAVA_LOMBOK_REFERENCE.matcher(source);
+        while (matcher.find()) {
+            if (matcher.start("lombok") >= 0) {
+                return true;
+            }
+        }
+        return false;
     }
 
     /** 从 UTF-8 源码开头的包声明和文件名定位 class，编译后还会验证实际产物。 */
